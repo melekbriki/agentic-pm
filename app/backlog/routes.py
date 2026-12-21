@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -6,6 +7,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.auth import current_user
 from app.backlog import edit, store
+from app.backlog.chat_edit import run as run_chat_edit
 from app.backlog.graph import stream_backlog
 from app.sse import sse
 from app.threads import get_owned_thread
@@ -22,17 +24,6 @@ STEP_LABELS = {
 }
 
 
-# --- À ADAPTER : copie exactement les appels de app/analysis/routes.py ---
-def _owned(thread_id: str, user) -> None:
-    """Lève 404 si la conversation n'appartient pas à l'utilisateur."""
-    get_owned_thread(thread_id, user["id"])
-
-
-def _uid(user) -> str:
-    return str(user["id"])
-# -------------------------------------------------------------------------
-
-
 class GenerateBody(BaseModel):
     language: Literal["English", "French"] = "French"
 
@@ -42,9 +33,13 @@ class ItemPatch(BaseModel):
     fields: dict = Field(default_factory=dict)
 
 
-def _final_profile(request: Request, thread_id: str) -> dict | None:
+class ChatBody(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
+def _final_profile(request: Request, tid: str) -> dict | None:
     graph = request.app.state.analysis_graph
-    snap = graph.get_state({"configurable": {"thread_id": f"analysis:{thread_id}"}})
+    snap = graph.get_state({"configurable": {"thread_id": f"analysis:{tid}"}})
     values = snap.values or {}
     profile = values.get("final_profile") or values.get("profile")
     if hasattr(profile, "model_dump"):
@@ -53,33 +48,36 @@ def _final_profile(request: Request, thread_id: str) -> dict | None:
 
 
 @router.get("")
-def get_backlog(thread_id: str, user=Depends(current_user)):
-    _owned(thread_id, user)
-    row = store.load(thread_id)
+def get_backlog(thread_id: UUID, user: dict = Depends(current_user)):
+    get_owned_thread(thread_id, user["id"])
+    row = store.load(str(thread_id))
     if row is None:
         return {"status": "none"}
     return {"status": "ready", "version": row["version"], "backlog": row["data"]}
 
 
 @router.post("/generate")
-def generate(thread_id: str, body: GenerateBody, request: Request, user=Depends(current_user)):
-    _owned(thread_id, user)
-    profile = _final_profile(request, thread_id)
+def generate(
+    thread_id: UUID, body: GenerateBody, request: Request, user: dict = Depends(current_user)
+):
+    get_owned_thread(thread_id, user["id"])
+    tid = str(thread_id)
+    profile = _final_profile(request, tid)
     if not profile:
         raise HTTPException(400, "Lance d'abord l'analyse de cette conversation.")
-    uid = _uid(user)
+    uid = str(user["id"])
 
     def stream():
         try:
             backlog = None
             yield sse("progress", {"step": "Démarrage"})
-            for node, update in stream_backlog(profile, body.language, uid, f"backlog:{thread_id}"):
+            for node, update in stream_backlog(profile, body.language, uid, f"backlog:{tid}"):
                 yield sse("progress", {"step": STEP_LABELS.get(node, node)})
                 if node == "assemble":
                     backlog = update["backlog"]
             if backlog is None:
                 raise RuntimeError("Le backlog n'a pas été produit.")
-            version = store.save(thread_id, uid, profile, backlog)
+            version = store.save(tid, uid, profile, backlog)
             yield sse("done", {"version": version, "backlog": backlog})
         except Exception as e:  # noqa: BLE001
             yield sse("error", {"message": str(e)})
@@ -88,9 +86,12 @@ def generate(thread_id: str, body: GenerateBody, request: Request, user=Depends(
 
 
 @router.patch("/items/{item_id}")
-def patch_item(thread_id: str, item_id: str, body: ItemPatch, user=Depends(current_user)):
-    _owned(thread_id, user)
-    row = store.load(thread_id)
+def patch_item(
+    thread_id: UUID, item_id: str, body: ItemPatch, user: dict = Depends(current_user)
+):
+    get_owned_thread(thread_id, user["id"])
+    tid = str(thread_id)
+    row = store.load(tid)
     if row is None:
         raise HTTPException(404, "Aucun backlog pour cette conversation.")
     data, skipped = row["data"], []
@@ -109,5 +110,37 @@ def patch_item(thread_id: str, item_id: str, body: ItemPatch, user=Depends(curre
         raise HTTPException(
             422, [{"champ": list(x["loc"]), "message": x["msg"]} for x in e.errors()]
         )
-    version = store.update(thread_id, data)
+    version = store.update(tid, data)
     return {"version": version, "backlog": data, "skipped": skipped}
+
+
+@router.post("/chat")
+def chat_edit(thread_id: UUID, body: ChatBody, user: dict = Depends(current_user)):
+    get_owned_thread(thread_id, user["id"])
+    tid = str(thread_id)
+    row = store.load(tid)
+    if row is None:
+        raise HTTPException(404, "Aucun backlog pour cette conversation.")
+    try:
+        result = run_chat_edit(
+            row["data"], row["profile"], body.message, str(user["id"]), f"backlog-chat:{tid}"
+        )
+    except RuntimeError as e:
+        raise HTTPException(502, f"Le modèle n'a pas produit de modification valide : {str(e)[:300]}")
+    version = store.update(tid, result["data"]) if result["changed"] else row["version"]
+    return {
+        "reply": result["reply"],
+        "changed": result["changed"],
+        "operations": result["operations"],
+        "version": version,
+        "backlog": result["data"],
+    }
+
+
+@router.post("/undo")
+def undo(thread_id: UUID, user: dict = Depends(current_user)):
+    get_owned_thread(thread_id, user["id"])
+    res = store.undo(str(thread_id))
+    if res is None:
+        raise HTTPException(409, "Rien à annuler.")
+    return {"version": res["version"], "backlog": res["data"]}

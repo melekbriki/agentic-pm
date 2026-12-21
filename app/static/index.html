@@ -20,15 +20,17 @@
   .thread:hover, .thread.active { background:var(--user); }
   .thread span.t { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .thread button { padding:2px 6px; border:none; background:transparent; }
-  #main { display:flex; flex-direction:column; min-width:0; }
-  #head { padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  #main { display:flex; flex-direction:column; min-width:0; min-height:0; overflow-y:auto; }
+  #main > * { flex-shrink:0; }
+  #head { padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; gap:12px; align-items:center; flex-wrap:wrap; position:sticky; top:0; z-index:5; }
   #head h2 { margin:0; font-size:16px; flex:1; }
   #docs { font-size:13px; color:var(--muted); padding:6px 16px; border-bottom:1px solid var(--line); }
-  #messages { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  #messages { flex:1 0 240px; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
   .msg { max-width:760px; padding:10px 14px; border-radius:12px; white-space:pre-wrap; border:1px solid var(--line); background:var(--panel); }
   .msg.user { align-self:flex-end; background:var(--user); }
   #progress { padding:0 16px 6px; font-size:13px; color:var(--muted); min-height:20px; }
-  #form { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); background:var(--panel); }
+  #form { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); background:var(--panel); position:sticky; bottom:0; z-index:5; }
+  #backlog.bl-panel { margin:12px 16px; background:var(--panel); }
 </style>
 </head>
 <body>
@@ -177,7 +179,7 @@ async function openThread(t) {
   const msgs = await (await api(`/threads/${t.id}/messages`)).json();
   for (const m of msgs) addMessage(m.role, m.content);
   await loadDocs();
-  if (window.onThreadOpened) window.onThreadOpened();
+  if (window.onThreadOpened) window.onThreadOpened(t.id);
   loadThreads();
 }
 
@@ -253,5 +255,6 @@ window.addEventListener('unhandledrejection', (e) => alert(e.reason && e.reason.
 if (token) start().catch(() => logout());
 </script>
 <script src="/static/analysis.js"></script>
+<script src="/static/backlog.js"></script>
 </body>
 </html>
