@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentic PM</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --line:#e3e6ea; --text:#1d2330; --muted:#6b7385; --accent:#3b5bdb; --user:#e8edff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  .hidden { display:none !important; }
+  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:var(--panel); border-radius:8px; padding:6px 12px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  input[type=text], input[type=password] { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; width:100%; }
+  #auth { max-width:340px; margin:12vh auto; background:var(--panel); padding:24px; border:1px solid var(--line); border-radius:12px; display:grid; gap:10px; }
+  #app { display:grid; grid-template-columns:280px 1fr; height:100vh; }
+  #side { background:var(--panel); border-right:1px solid var(--line); padding:12px; display:flex; flex-direction:column; gap:8px; overflow:auto; }
+  .thread { display:flex; align-items:center; gap:4px; padding:6px 8px; border-radius:8px; cursor:pointer; }
+  .thread:hover, .thread.active { background:var(--user); }
+  .thread span.t { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .thread button { padding:2px 6px; border:none; background:transparent; }
+  #main { display:flex; flex-direction:column; min-width:0; }
+  #head { padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  #head h2 { margin:0; font-size:16px; flex:1; }
+  #docs { font-size:13px; color:var(--muted); padding:6px 16px; border-bottom:1px solid var(--line); }
+  #messages { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:760px; padding:10px 14px; border-radius:12px; white-space:pre-wrap; border:1px solid var(--line); background:var(--panel); }
+  .msg.user { align-self:flex-end; background:var(--user); }
+  #progress { padding:0 16px 6px; font-size:13px; color:var(--muted); min-height:20px; }
+  #form { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); background:var(--panel); }
+</style>
+</head>
+<body>
+
+<div id="auth">
+  <h2>Agentic PM</h2>
+  <input id="u" type="text" placeholder="Nom d'utilisateur" autocomplete="username">
+  <input id="p" type="password" placeholder="Mot de passe (8 caractères min.)" autocomplete="current-password">
+  <div style="display:flex;gap:8px">
+    <button class="primary" id="login">Se connecter</button>
+    <button id="register">Créer un compte</button>
+  </div>
+  <div id="autherr" style="color:#c92a2a;font-size:14px"></div>
+</div>
+
+<div id="app" class="hidden">
+  <aside id="side">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong id="who"></strong><button id="logout">Quitter</button>
+    </div>
+    <button class="primary" id="newthread">+ Nouvelle conversation</button>
+    <label style="font-size:13px"><input type="checkbox" id="showarch"> Voir les archivées</label>
+    <div id="threads"></div>
+  </aside>
+  <section id="main">
+    <div id="head">
+      <h2 id="title">Aucune conversation</h2>
+      <input type="file" id="file" accept=".pdf,.docx,.md,.markdown,.txt" class="hidden">
+      <button id="upload" disabled>Importer un cahier des charges</button>
+      <select id="lang">
+        <option value="English">Backlog : English</option>
+        <option value="French">Backlog : Français</option>
+      </select>
+      <button id="analyze" disabled>Analyser</button>
+    </div>
+    <div id="docs"></div>
+    <div id="analysis" class="hidden"></div>
+    <div id="messages"></div>
+    <div id="progress"></div>
+    <form id="form">
+      <input id="input" type="text" placeholder="Écris ton message…" autocomplete="off" disabled>
+      <button class="primary" id="send" disabled>Envoyer</button>
+    </form>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = null, me = null, current = null, busy = false;
+try { token = localStorage.getItem('token'); me = localStorage.getItem('username'); } catch {}
+
+function setSession(t, name) {
+  token = t; me = name;
+  try { localStorage.setItem('token', t); localStorage.setItem('username', name); } catch {}
+}
+function logout() {
+  token = null; me = null; current = null;
+  try { localStorage.removeItem('token'); localStorage.removeItem('username'); } catch {}
+  $('app').classList.add('hidden'); $('auth').classList.remove('hidden'); $('p').value = '';
+}
+
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const init = { method: opts.method, headers, body: opts.body };
+  if (opts.json !== undefined) { headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.json); }
+  const res = await fetch(path, init);
+  if (res.status === 401 && token) { logout(); throw new Error('Session expirée, reconnecte-toi.'); }
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { const e = await res.json(); msg = typeof e.detail === 'string' ? e.detail : JSON.stringify(e.detail); } catch {}
+    throw new Error(msg);
+  }
+  return res;
+}
+
+async function authenticate(kind) {
+  $('autherr').textContent = '';
+  const username = $('u').value.trim(), password = $('p').value;
+  try {
+    if (kind === 'register') await api('/auth/register', { method: 'POST', json: { username, password } });
+    const data = await (await api('/auth/login', { method: 'POST', json: { username, password } })).json();
+    setSession(data.access_token, username);
+    await start();
+  } catch (e) { $('autherr').textContent = e.message; }
+}
+
+async function start() {
+  $('auth').classList.add('hidden'); $('app').classList.remove('hidden');
+  $('who').textContent = me;
+  await loadThreads();
+}
+
+function addMessage(role, text) {
+  const d = document.createElement('div');
+  d.className = 'msg' + (role === 'user' ? ' user' : '');
+  d.textContent = typeof text === 'string' ? text : JSON.stringify(text);
+  $('messages').append(d);
+  $('messages').scrollTop = $('messages').scrollHeight;
+  return d;
+}
+
+async function loadThreads() {
+  const archived = $('showarch').checked;
+  const list = await (await api('/threads?archived=' + archived)).json();
+  const box = $('threads'); box.innerHTML = '';
+  for (const t of list) {
+    const row = document.createElement('div');
+    row.className = 'thread' + (current && current.id === t.id ? ' active' : '');
+    const label = document.createElement('span'); label.className = 't'; label.textContent = t.title;
+    const ren = document.createElement('button'); ren.textContent = '✎'; ren.title = 'Renommer';
+    const arc = document.createElement('button'); arc.textContent = archived ? '↩' : '🗄'; arc.title = archived ? 'Restaurer' : 'Archiver';
+    row.onclick = () => openThread(t);
+    ren.onclick = async (e) => {
+      e.stopPropagation();
+      const title = prompt('Nouveau titre', t.title);
+      if (!title || !title.trim()) return;
+      await api('/threads/' + t.id, { method: 'PATCH', json: { title: title.trim() } });
+      if (current && current.id === t.id) { current.title = title.trim(); $('title').textContent = current.title; }
+      loadThreads();
+    };
+    arc.onclick = async (e) => {
+      e.stopPropagation();
+      await api('/threads/' + t.id, { method: 'PATCH', json: { archived: !archived } });
+      if (current && current.id === t.id) closeThread();
+      loadThreads();
+    };
+    row.append(label, ren, arc);
+    box.append(row);
+  }
+}
+
+function closeThread() {
+  current = null;
+  $('title').textContent = 'Aucune conversation';
+  $('messages').innerHTML = ''; $('docs').textContent = '';
+  $('input').disabled = true; $('send').disabled = true; $('upload').disabled = true;
+  if (window.onThreadClosed) window.onThreadClosed();
+}
+
+async function openThread(t) {
+  current = t;
+  $('title').textContent = t.title;
+  $('input').disabled = false; $('send').disabled = false; $('upload').disabled = false;
+  $('messages').innerHTML = ''; $('progress').textContent = '';
+  const msgs = await (await api(`/threads/${t.id}/messages`)).json();
+  for (const m of msgs) addMessage(m.role, m.content);
+  await loadDocs();
+  if (window.onThreadOpened) window.onThreadOpened();
+  loadThreads();
+}
+
+async function loadDocs() {
+  const docs = await (await api(`/threads/${current.id}/documents`)).json();
+  $('docs').textContent = docs.length
+    ? 'Documents : ' + docs.map((d) => `${d.source} (${d.chunks} extraits)`).join(', ')
+    : 'Aucun document importé.';
+}
+
+async function streamChat(threadId, message, onEvent) {
+  const res = await api(`/threads/${threadId}/chat`, { method: 'POST', json: { message } });
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf('\n\n')) !== -1) {
+      const block = buffer.slice(0, idx); buffer = buffer.slice(idx + 2);
+      const ev = /^event: (.*)$/m.exec(block);
+      const dt = /^data: (.*)$/m.exec(block);
+      if (ev && dt) onEvent(ev[1], JSON.parse(dt[1]));
+    }
+  }
+}
+
+$('form').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('input').value.trim();
+  if (!text || !current || busy) return;
+  busy = true; $('input').value = ''; $('send').disabled = true;
+  addMessage('user', text);
+  const bubble = addMessage('assistant', '');
+  $('progress').textContent = "L'agent réfléchit…";
+  try {
+    await streamChat(current.id, text, (ev, data) => {
+      if (ev === 'token') { bubble.textContent += data.text; $('messages').scrollTop = $('messages').scrollHeight; }
+      else if (ev === 'progress') $('progress').textContent = 'Étape terminée : ' + data.node;
+      else if (ev === 'error') bubble.textContent += '\n[' + data.message + ']';
+    });
+  } catch (err) { bubble.textContent += '\n[' + err.message + ']'; }
+  finally { busy = false; $('send').disabled = false; $('progress').textContent = ''; loadThreads(); }
+};
+
+$('upload').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0];
+  if (!f || !current) return;
+  const fd = new FormData(); fd.append('file', f);
+  $('progress').textContent = 'Import et indexation en cours…';
+  try {
+    const data = await (await api(`/threads/${current.id}/upload`, { method: 'POST', body: fd })).json();
+    addMessage('assistant', `Document « ${data.source} » importé : ${data.chunks} extraits indexés.`);
+    await loadDocs();
+  } catch (err) { alert(err.message); }
+  finally { $('file').value = ''; $('progress').textContent = ''; }
+};
+
+$('login').onclick = () => authenticate('login');
+$('register').onclick = () => authenticate('register');
+$('p').onkeydown = (e) => { if (e.key === 'Enter') authenticate('login'); };
+$('logout').onclick = logout;
+$('showarch').onchange = loadThreads;
+$('newthread').onclick = async () => {
+  const t = await (await api('/threads', { method: 'POST', json: {} })).json();
+  await openThread(t);
+};
+window.addEventListener('unhandledrejection', (e) => alert(e.reason && e.reason.message ? e.reason.message : 'Erreur'));
+
+if (token) start().catch(() => logout());
+</script>
+<script src="/static/analysis.js"></script>
+</body>
+</html>

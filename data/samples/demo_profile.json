@@ -1,0 +1,26 @@
+{
+  "project_name": "Application de réservation de salles",
+  "goals": ["Réduire les conflits de réservation", "Permettre une réservation rapide"],
+  "personas": [
+    {"name": "Employé", "description": "Réserve et annule des salles de réunion"},
+    {"name": "Administrateur", "description": "Gère les salles et peut annuler n'importe quelle réservation"}
+  ],
+  "requirements": [
+    {"id": "REQ-001", "kind": "functional", "text": "Un employé peut réserver une salle pour un créneau", "section": "3.1 Réservation"},
+    {"id": "REQ-002", "kind": "non_functional", "text": "Le système répond en moins de 2 secondes pour une réservation ou une annulation", "section": "Clarification Q-001"},
+    {"id": "REQ-003", "kind": "functional", "text": "Un employé peut annuler sa réservation", "section": "3.2 Annulation"},
+    {"id": "REQ-004", "kind": "functional", "text": "Si l'annulation a lieu moins d'une heure avant le créneau, l'employé ne peut plus réserver de salle pendant 24 heures", "section": "Clarification Q-002"},
+    {"id": "REQ-005", "kind": "functional", "text": "Il existe deux rôles : employé et administrateur", "section": "Clarification Q-003"},
+    {"id": "REQ-006", "kind": "functional", "text": "Un administrateur peut gérer les salles et annuler n'importe quelle réservation", "section": "Clarification Q-003"},
+    {"id": "REQ-007", "kind": "functional", "text": "Un créneau déjà réservé n'est plus proposé ; en cas de réservation simultanée, la première validée l'emporte et la seconde reçoit un message d'erreur", "section": "Clarification Q-004"},
+    {"id": "REQ-008", "kind": "non_functional", "text": "L'application fonctionne sur mobile et sur ordinateur", "section": "4. Contraintes"}
+  ],
+  "constraints": ["L'application doit fonctionner sur mobile et sur ordinateur"],
+  "out_of_scope": ["Non précisé dans le cahier des charges"],
+  "issues": [
+    {"id": "ISS-005", "kind": "missing_information", "description": "Cas d'erreur et cas limites non précisés (dépassement de capacité)", "related_requirements": ["REQ-001", "REQ-003"]},
+    {"id": "ISS-006", "kind": "missing_information", "description": "Nombre d'utilisateurs simultanés attendu non précisé", "related_requirements": ["REQ-002"]},
+    {"id": "ISS-007", "kind": "missing_information", "description": "Exigences de sécurité et de confidentialité non précisées", "related_requirements": ["REQ-001", "REQ-003"]}
+  ],
+  "questions": []
+}
