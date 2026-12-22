@@ -1,12 +1,12 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from app.auth import current_user
-from app.backlog import edit, store
+from app.backlog import edit, export, store
 from app.backlog.chat_edit import run as run_chat_edit
 from app.backlog.graph import stream_backlog
 from app.sse import sse
@@ -144,3 +144,24 @@ def undo(thread_id: UUID, user: dict = Depends(current_user)):
     if res is None:
         raise HTTPException(409, "Rien à annuler.")
     return {"version": res["version"], "backlog": res["data"]}
+
+
+
+@router.get("/export")
+def export_backlog(
+    thread_id: UUID,
+    fmt: Literal["json", "csv", "markdown"] = Query("markdown", alias="format"),
+    approved_only: bool = False,
+    user: dict = Depends(current_user),
+):
+    get_owned_thread(thread_id, user["id"])
+    row = store.load(str(thread_id))
+    if row is None:
+        raise HTTPException(404, "Aucun backlog pour cette conversation.")
+    data = export.only_approved(row["data"]) if approved_only else row["data"]
+    content, media_type, ext = export.render(data, fmt)
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="backlog.{ext}"'},
+    )

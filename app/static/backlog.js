@@ -14,6 +14,7 @@
   let chatBusy = false;
   let chatReply = "";
   let chatOps = [];
+  let exportApproved = false;
   const drafts = {};
   const openIds = new Set();
 
@@ -245,6 +246,29 @@
   }
 
   // ---------- affichage ----------
+    async function download(fmt) {
+    message = "";
+    try {
+      const res = await api(
+        `/threads/${threadId}/backlog/export?format=${fmt}&approved_only=${exportApproved}`
+      );
+      if (!res.ok) throw new Error(await errorText(res));
+      const blob = await res.blob();
+      const ext = fmt === "markdown" ? "md" : fmt;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "backlog" + (exportApproved ? "-approuve" : "") + "." + ext;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) {
+      message = e.message;
+      render();
+    }
+  }
+
+  // ---------- affichage ----------
   function allItems(b) {
     const items = [];
     for (const e of b.epics) items.push(...e.stories, ...e.technical_items);
@@ -410,9 +434,24 @@
     panel.replaceChildren();
     if (!threadId) { panel.hidden = true; return; }
     panel.hidden = false;
-    panel.append(el("div", { class: "bl-bar" },
+        const bar = el("div", { class: "bl-bar" },
       el("h3", { style: "margin:0" }, "Backlog produit"),
-      btn(backlog ? "Régénérer le backlog" : "Générer le backlog", generate, busy)));
+      btn(backlog ? "Régénérer le backlog" : "Générer le backlog", generate, busy));
+    if (backlog) {
+      bar.append(
+        el("span", { class: "bl-badge" }, "Exporter"),
+        btn("JSON", () => download("json")),
+        btn("CSV", () => download("csv")),
+        btn("Markdown", () => download("markdown")),
+        el("label", { style: "font-size:.85rem" },
+          el("input", {
+            type: "checkbox",
+            checked: exportApproved,
+            onchange: (ev) => { exportApproved = ev.target.checked; },
+          }),
+          " approuvés seulement"));
+    }
+    panel.append(bar);
     if (progress) panel.append(el("div", { class: "bl-progress" }, "⏳ " + progress + "…"));
     if (message) panel.append(el("div", { class: "bl-msg" }, message));
     if (!backlog) {
